@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>人机迷局 · AI 狼人杀</title>
+<style>
+  :root{
+    --bg:#f5f7fa; --panel:#ffffff; --ink:#1f2933; --sub:#6b7785;
+    --line:#e3e8ef; --brand:#3b6ef0; --brand2:#9a6cf0; --ai:#e8534f;
+    --win:#1f9d55; --warn:#d9822b; --soft:#eef2fb;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",Segoe UI,sans-serif;
+       background:var(--bg);color:var(--ink);height:100vh;overflow:hidden}
+  .hidden{display:none!important}
+  /* 披露弹窗 */
+  #disclose{position:fixed;inset:0;background:rgba(20,28,40,.55);display:flex;
+            align-items:center;justify-content:center;z-index:50;padding:20px}
+  .card{background:var(--panel);border-radius:18px;max-width:460px;padding:26px;
+        box-shadow:0 20px 60px rgba(0,0,0,.25)}
+  .card h1{margin:0 0 6px;font-size:22px}
+  .card .tag{display:inline-block;background:var(--soft);color:var(--brand);
+             font-size:12px;padding:3px 10px;border-radius:20px;margin-bottom:12px}
+  .card p{color:var(--sub);line-height:1.7;font-size:14px}
+  .card .agree{display:flex;gap:8px;align-items:flex-start;margin:14px 0;font-size:13px;color:var(--sub)}
+  .card button{width:100%;border:0;background:linear-gradient(90deg,var(--brand),var(--brand2));
+               color:#fff;font-size:16px;padding:12px;border-radius:12px;cursor:pointer}
+  .card button:disabled{opacity:.5;cursor:not-allowed}
+  /* 主布局 */
+  #app{display:flex;height:100vh}
+  #side{width:280px;background:var(--panel);border-right:1px solid var(--line);
+        padding:18px;display:flex;flex-direction:column;gap:14px;overflow:auto}
+  #main{flex:1;display:flex;flex-direction:column}
+  .brand{font-size:18px;font-weight:700}
+  .brand small{display:block;color:var(--sub);font-weight:400;font-size:12px;margin-top:2px}
+  .box{background:var(--soft);border-radius:12px;padding:12px}
+  .box h3{margin:0 0 8px;font-size:13px;color:var(--sub)}
+  input[type=text]{width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;
+                   font-size:14px;outline:none}
+  input[type=text]:focus{border-color:var(--brand)}
+  button.act{background:var(--brand);color:#fff;border:0;padding:10px 14px;border-radius:10px;
+             cursor:pointer;font-size:14px;width:100%;margin-top:8px}
+  button.act:disabled{opacity:.5;cursor:not-allowed}
+  .seat{display:flex;justify-content:space-between;align-items:center;font-size:13px;
+        padding:6px 0;border-bottom:1px dashed var(--line)}
+  .seat .dead{color:var(--ai);font-size:12px}
+  .seat .you{background:var(--brand);color:#fff;font-size:11px;padding:1px 7px;border-radius:10px}
+  /* 游戏区 */
+  #topbar{background:var(--panel);border-bottom:1px solid var(--line);padding:12px 18px;
+          display:flex;justify-content:space-between;align-items:center}
+  #phase{font-weight:700;font-size:15px}
+  #round{color:var(--sub);font-size:13px}
+  #log{flex:1;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:10px}
+  .msg{max-width:78%;padding:10px 13px;border-radius:14px;font-size:14px;line-height:1.5;
+       background:var(--panel);border:1px solid var(--line)}
+  .msg.me{align-self:flex-end;background:var(--brand);color:#fff;border:0}
+  .msg.sys{align-self:center;background:transparent;color:var(--sub);font-size:12px;
+          border:0;text-align:center;max-width:90%}
+  .msg.secret{align-self:center;background:#2a2030;color:#f3d9ff;border:1px dashed #9a6cf0;
+          font-size:13px;max-width:90%;text-align:center}
+  .msg.phase{align-self:center;background:var(--soft);color:var(--brand);font-weight:600;
+            font-size:13px;border:0;border-radius:20px;padding:6px 16px}
+  .msg .who{font-size:12px;color:var(--sub);margin-bottom:3px}
+  .msg.me .who{color:#e6ecff}
+  .msg .meta{font-size:11px;color:var(--sub);margin-top:4px}
+  /* 动作面板 */
+  #action{background:var(--panel);border-top:1px solid var(--line);padding:14px 18px;
+          min-height:64px}
+  #action .prompt{font-size:14px;margin-bottom:8px}
+  #action .row{display:flex;gap:8px}
+  #action textarea{width:100%;height:54px;padding:10px;border:1px solid var(--line);
+                   border-radius:10px;font-size:14px;resize:none;outline:none;font-family:inherit}
+  #action .opt{padding:9px 14px;border:1px solid var(--line);border-radius:10px;background:#fff;
+               cursor:pointer;font-size:14px}
+  #action .opt.yes{background:var(--ai);color:#fff;border:0}
+  #action .opt.no{background:var(--win);color:#fff;border:0}
+  #action .opt:disabled{opacity:.4;cursor:not-allowed}
+  #timer{font-size:12px;color:var(--warn);margin-top:6px}
+  /* 结算 */
+  #over{position:fixed;inset:0;background:rgba(20,28,40,.6);display:flex;align-items:center;
+        justify-content:center;z-index:40;padding:20px}
+  #over .panel{background:#fff;border-radius:18px;max-width:520px;width:100%;padding:24px;
+               max-height:88vh;overflow:auto}
+  #over h2{margin:0 0 4px}
+  #over .win{color:var(--win);font-weight:700}
+  table{width:100%;border-collapse:collapse;margin-top:10px;font-size:13px}
+  th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
+  th{color:var(--sub);font-weight:600}
+  .close{margin-top:16px;width:100%;background:var(--brand);color:#fff;border:0;padding:11px;
+         border-radius:12px;cursor:pointer;font-size:15px}
+  .pill{font-size:11px;padding:2px 8px;border-radius:10px;background:var(--soft);color:var(--sub)}
+</style>
+</head>
+<body>
+
+<!-- 进房 AI 披露弹窗（游戏内纯净：仅此处一次） -->
+<div id="disclose">
+  <div class="card">
+    <span class="tag">进入「人机迷局」</span>
+    <h1>欢迎来到人类与 AI 的同场推理</h1>
+    <p>本游戏是一局 <b>8 人社交推理</b>：房间内混有 <b>2 名由 AI 实时生成</b> 的玩家，
+       它们的发言由大模型生成，会尽力伪装成人类；还有 1 名由真人扮演的「潜伏者」。
+       你的任务是在讨论与投票中找出谁不是人。</p>
+    <p>根据相关规定，AI 生成内容已在进入房间前向你披露。游戏过程中界面保持纯净，
+       不会出现任何场外提示。</p>
+    <div class="agree">
+      <input type="checkbox" id="agreeBox" />
+      <label for="agreeBox">我已阅读并理解：本局包含 AI 生成的玩家发言，且我已被告知。</label>
+    </div>
+    <button id="enterBtn" disabled>进入房间</button>
+  </div>
+</div>
+
+<div id="app" class="hidden">
+  <!-- 侧栏 -->
+  <div id="side">
+    <div class="brand">人机迷局<small>AI 狼人杀 · 实时原型</small></div>
+    <div class="box">
+      <h3>你的昵称</h3>
+      <input type="text" id="nameInput" placeholder="输入昵称" maxlength="12" />
+      <button class="act" id="startBtn">开始游戏</button>
+      <div id="seatHint" style="font-size:12px;color:var(--sub);margin-top:8px"></div>
+    </div>
+    <div class="box">
+      <h3>房间座位</h3>
+      <div id="seats"></div>
+    </div>
+    <div class="box">
+      <h3>说明</h3>
+      <p style="font-size:12px;color:var(--sub);line-height:1.6;margin:0">
+         你是本局<b>潜伏者</b>（真人扮 AI）。其余 2 名 AI 与 5 名人类由模型/机器人填充。
+         活到场上只剩你和 1 名真 AI 时，将触发 30 秒绝杀抉择。
+      </p>
+    </div>
+  </div>
+
+  <!-- 主区 -->
+  <div id="main">
+    <div id="topbar">
+      <div id="phase">等待开始…</div>
+      <div id="round"></div>
+    </div>
+    <div id="log">
+      <div class="msg sys">连接中…请先填写昵称并点击「开始游戏」。</div>
+    </div>
+    <div id="action"><div class="prompt" style="color:var(--sub)">此处会在轮到你行动时弹出操作。</div></div>
+  </div>
+</div>
+
+<!-- 结算弹窗 -->
+<div id="over" class="hidden">
+  <div class="panel">
+    <h2 id="overTitle">🏁 终局</h2>
+    <div id="overBody"></div>
+    <button class="close" onclick="location.reload()">再来一局</button>
+  </div>
+</div>
+
+<script>
+const wsProto = location.protocol === "https:" ? "wss" : "ws";
+const ws = new WebSocket(`${wsProto}://${location.hostname}:8001`);
+let mySeat = null;
+let myName = "玩家";
+let started = false;
+
+const $ = id => document.getElementById(id);
+const logEl = () => $("log");
+
+function addMsg(cls, html){
+  const d = document.createElement("div");
+  d.className = "msg " + cls;
+  d.innerHTML = html;
+  logEl().appendChild(d);
+  logEl().scrollTop = logEl().scrollHeight;
+}
+function sysMsg(t){ addMsg("sys", t); }
+function phaseMsg(t){ addMsg("phase", t); }
+
+ws.onopen = () => {/* 等待 welcome */};
+ws.onmessage = (e) => {
+  const m = JSON.parse(e.data);
+  switch(m.type){
+    case "welcome":
+      mySeat = m.seat;
+      $("seatHint").textContent = `你已落座：座位 ${mySeat}（${m.disclose}）`;
+      break;
+    case "state": renderState(m); break;
+    case "phase": phaseMsg(m.label); break;
+    case "speech":
+      addMsg(m.seat===mySeat?"me":"", `<div class="who">${esc(m.name)}</div>${esc(m.text)}`);
+      break;
+    case "system":
+      sysMsg(m.text);
+      break;
+    case "night_private":
+      addMsg("secret", `<div class="who">🔒 私密</div>${esc(m.text)}`);
+      break;
+    case "vote":
+      sysMsg(`🗳 ${esc(m.name)} 投票推 ${esc(nameOf(m.target))}`);
+      break;
+    case "qa":
+      addMsg("", `<div class="who">${esc(m.name)} · 快问快答</div><b>问：</b>${esc(m.question)}<br><b>答：</b>${esc(m.answer)}`);
+      break;
+    case "lie":
+      addMsg("", `<div class="who">${esc(m.name)} · 测谎台</div>${esc((m.answers||[]).join(" / "))}`);
+      break;
+    case "lynch":
+      sysMsg(`⚖️ ${esc(m.name)} 对测谎表决：${m.decision?"淘汰":"保住"}`);
+      break;
+    case "ambush_window":
+      sysMsg(`⏳ 绝杀窗口开启！${esc(m.name)} 有 ${m.seconds} 秒抉择…`);
+      break;
+    case "chat":
+      addMsg("", `<div class="who">${esc(m.name)}</div>${esc(m.text)}`);
+      break;
+    case "game_start":
+      sysMsg("🎮 游戏开始！" + (m.note||""));
+      break;
+    case "flywheel":
+      if(m.error) sysMsg("⚙️ 复盘飞轮：" + m.error);
+      else sysMsg(`⚙️ 自动学习飞轮：本局新增 ${m.added} 条经验，经验库共 ${m.store_size} 条`);
+      break;
+    case "request":
+      if(m.seat === mySeat) showAction(m.request);
+      break;
+    case "gameover":
+      showOver(m);
+      break;
+    case "info": sysMsg(m.msg); break;
+  }
+};
+
+function nameOf(id){
+  const el = document.querySelector(`#seats .seat[data-id='${id}'] .nm`);
+  return el ? el.textContent : ("P"+id);
+}
+function esc(s){ return (s==null?"":String(s)).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }
+
+function renderState(s){
+  if(s.phase && s.phase!=="lobby") $("phase").textContent = phaseLabel(s.phase);
+  $("round").textContent = s.round ? ("第 "+s.round+" 夜") : "";
+  const box = $("seats"); box.innerHTML = "";
+  (s.players||[]).forEach(p=>{
+    const d = document.createElement("div");
+    d.className="seat"; d.dataset.id=p.id;
+    let right = p.alive ? "" : `<span class="dead">出局·翻牌:${roleCN(p.revealed)}</span>`;
+    if(p.id===mySeat) right = `<span class="you">你</span>` + right;
+    d.innerHTML = `<span class="nm">座位${p.id}${p.name&&p.name!=="座位"+p.id?" · "+esc(p.name):""}</span>` + right;
+    box.appendChild(d);
+  });
+}
+function phaseLabel(p){
+  return {"intro":"前置自我介绍","night":"🌙 夜晚","day_statement":"☀️ 白天·陈述",
+          "day_qa":"☀️ 白天·快问快答","day_collab":"☀️ 白天·协作",
+          "day_vote":"☀️ 白天·投票","day_lynch":"⚖️ 测谎台","end":"🏁 终局"}[p]||p;
+}
+function roleCN(r){ return {real_ai:"真AI",latent:"潜伏者",human:"人类"}[r]||r; }
+
+/* 动作面板 */
+let timerInt = null;
+function showAction(req){
+  const a = $("action"); a.innerHTML = "";
+  const p = document.createElement("div"); p.className="prompt"; p.textContent = req.prompt||"轮到你了";
+  a.appendChild(p);
+  const row = document.createElement("div"); row.className="row";
+
+  // 统一收口：无论点击还是超时，只提交一次
+  let done = false;
+  const finish = (value) => {
+    if(done) return; done = true;
+    clearInterval(timerInt);
+    sendResp(req, value);
+    a.innerHTML="<div class='prompt' style='color:var(--sub)'>已提交，等待其他玩家…</div>";
+  };
+
+  // 绝杀窗口：仁慈(no)按钮在倒计时后才出现；超时=自动仁慈
+  if(req.action==="ambush"){
+    (req.options||[]).forEach(o=>{
+      const b = document.createElement("button");
+      b.className = "opt " + (o.id==="yes"?"yes":o.id==="no"?"no":"");
+      b.textContent = o.name;
+      b.onclick = ()=> finish(o.id);
+      if(o.id==="no"){
+        b.style.display="none";
+        const tip = document.createElement("div"); tip.id="timer";
+        const sec = req.countdown||30;
+        tip.textContent = `${sec} 秒后可选择「仁慈」`;
+        a.appendChild(tip);
+        let left = sec;
+        clearInterval(timerInt);
+        timerInt = setInterval(()=>{
+          left--;
+          const t = $("timer");
+          if(left>0){ if(t) t.textContent = `${left} 秒后可选择「仁慈」`; }
+          else { clearInterval(timerInt); if(t) t.textContent="⏰ 时间到，已自动选择「仁慈」"; finish("no"); }
+        },1000);
+      }
+      row.appendChild(b);
+    });
+    a.appendChild(row);
+    return;
+  }
+
+  if(req.action==="statement" || req.action==="qa"){
+    const ta = document.createElement("textarea");
+    ta.placeholder = req.action==="statement" ? "分析局势，说点像真人的话…" : "脱口而出…";
+    row.appendChild(ta);
+    const btn = document.createElement("button"); btn.className="opt yes"; btn.textContent="发送";
+    btn.onclick = ()=> finish(ta.value.trim() || "");
+    row.appendChild(btn);
+    a.appendChild(row); ta.focus();
+    startTimer(a, req.timeout || 45, ()=> finish(""));
+  } else if(req.action==="vote"){
+    (req.options||[]).forEach(o=>{
+      const b = document.createElement("button");
+      b.className="opt"; b.textContent = o.name;
+      b.onclick = ()=> finish(o.id);
+      row.appendChild(b);
+    });
+    a.appendChild(row);
+    startTimer(a, req.timeout || 30, ()=> finish((req.options&&req.options[0]||{}).id));
+  } else if(req.action==="lynch"){
+    (req.options||[]).forEach(o=>{
+      const b = document.createElement("button");
+      b.className = "opt " + (o.id==="yes"?"yes":"no");
+      b.textContent = o.name;
+      b.onclick = ()=> finish(o.id);
+      row.appendChild(b);
+    });
+    a.appendChild(row);
+    startTimer(a, req.timeout || 15, ()=> finish("no"));
+  }
+}
+function startTimer(a, sec, onTimeout){
+  const tip = document.createElement("div"); tip.id="timer";
+  let left = sec;
+  tip.textContent = `⏳ 剩余 ${left}s`;
+  a.appendChild(tip);
+  clearInterval(timerInt);
+  timerInt = setInterval(()=>{
+    left--;
+    const t = $("timer");
+    if(left>0){ if(t) t.textContent = `⏳ 剩余 ${left}s`; }
+    else { clearInterval(timerInt); if(t) t.textContent="⏰ 时间到，已自动提交。"; onTimeout(); }
+  },1000);
+}
+function sendResp(req, value){
+  ws.send(JSON.stringify({type:"response", seat:mySeat, value:value}));
+}
+
+/* 结算 */
+function showOver(m){
+  const t = $("overTitle");
+  const winTxt = (m.winners||[]).map(w=>({human:"人类胜",ai:"AI 胜",latent:"潜伏者胜"}[w]||w)).join(" + ");
+  t.innerHTML = `🏁 终局 · <span class="win">${winTxt}</span>`;
+  let html = `<p style="color:var(--sub);font-size:13px">AI 模型排行榜 / 玩家排行榜（本局增量积分）</p>`;
+  html += `<h3 style="font-size:14px;margin:10px 0 4px">🤖 AI 模型积分</h3><table><tr><th>模型</th><th>本局</th></tr>`;
+  for(const [k,v] of Object.entries(m.ai_scores||{}))
+    html += `<tr><td>${esc(k)}</td><td>${v>=0?"+":""}${v}</td></tr>`;
+  html += `</table>`;
+  html += `<h3 style="font-size:14px;margin:12px 0 4px">👤 玩家积分</h3><table><tr><th>玩家</th><th>潜伏</th><th>存活</th><th>本局</th></tr>`;
+  for(const [k,v] of Object.entries(m.human_scores||{})){
+    html += `<tr><td>${esc(v.name)}</td><td>${v.is_latent?"是":""}</td><td>${v.survived?"✓":""}</td><td>${v.delta>=0?"+":""}${v.delta}</td></tr>`;
+  }
+  html += `</table>`;
+  html += `<h3 style="font-size:14px;margin:12px 0 4px">🃏 身份揭示</h3><table><tr><th>玩家</th><th>真身</th><th>模型</th><th>状态</th></tr>`;
+  (m.reveal||[]).forEach(r=>{
+    const model = r.model ? `<span style="color:#7c5cff;font-size:12px">${esc(r.model)}</span>` : `<span style="color:var(--sub);font-size:12px">—</span>`;
+    html += `<tr><td>${esc(r.name)}</td><td>${roleCN(r.role)}</td><td>${model}</td><td>${r.alive?"存活":"出局"}</td></tr>`;
+  });
+  html += `</table>`;
+  $("overBody").innerHTML = html;
+  $("over").classList.remove("hidden");
+}
+
+/* 进入房间 */
+$("agreeBox").onchange = e => $("enterBtn").disabled = !e.target.checked;
+$("enterBtn").onclick = ()=>{
+  $("disclose").classList.add("hidden");
+  $("app").classList.remove("hidden");
+};
+$("startBtn").onclick = ()=>{
+  myName = ($("nameInput").value || "玩家").trim();
+  if(started) return;
+  started = true;
+  ws.send(JSON.stringify({type:"start", name:myName}));
+  $("startBtn").disabled = true;
+  $("startBtn").textContent = "游戏中…";
+  sysMsg("已发送开始指令，正在生成房间与 AI 玩家…");
+};
+</script>
+</body>
+</html>

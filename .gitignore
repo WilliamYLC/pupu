@@ -1,0 +1,12 @@
+# 可重装依赖（不入库，换机后 PYTHONPATH=.deps 重装 websockets 即可）
+.deps/
+__pycache__/
+*.pyc
+
+# 运行时日志
+server.log
+*.log
+
+# 操作系统垃圾文件
+.DS_Store
+Thumbs.db
