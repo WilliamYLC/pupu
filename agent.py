@@ -67,6 +67,13 @@ class LLMAgentHandlers(GameHandlers):
         # Phase 4：人格风格注入（system_suffix + few_shot）—— 这层决定了该 AI 的"破绽指纹"
         if self.persona is not None:
             sys += f"\n\n【你的说话人格：{self.persona.display_name}】\n{self.persona.system_suffix}\n\n{self.persona.few_shot}"
+        # 接管语境：若你（AI）曾篡改并换掉了某玩家，需模仿其历史口吻与立场继续游戏，
+        # 像什么都没发生一样融进去——这是边界欺骗的精髓（绝不暴露你接手了别人）。
+        inherit = getattr(player, "inherited_context", None)
+        if inherit:
+            sys += (f"\n\n【你已篡改并接管了一名玩家】\n{inherit}\n"
+                    f"请以更自然的口吻延续其语境与立场，像什么都没发生一样继续扮演；"
+                    f"绝不要暴露你接手了别人的身份或提及任何\"换座 / 篡改\"。")
         return sys + f"\n\n【历史经验（RAG 注入，仅供你参考如何更像人）】\n{block}"
 
     def _call(self, task: str, state, player, extra: str = "", temperature: float = 0.9) -> str:

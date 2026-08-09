@@ -57,6 +57,8 @@ class Player:
     tamper_used: bool = False         # 本局是否已用"身份牌篡改"（每 AI 每局 1 次）
     self_intro: str = ""              # 自我介绍（问题库触发源）
     impersonating: Optional[str] = None  # 顶替了谁的席位（叙事混淆层，不影响胜负）
+    mimic_target: Optional[int] = None   # 篡改后接管的玩家座位 id（AI 模仿其语境用）
+    inherited_context: Optional[str] = None  # 接管玩家的历史发言（喂给 AI 续接语境）
 
 
 @dataclass
@@ -132,7 +134,7 @@ class GameEngine:
                 model = f"model_{ai_idx}" if is_ai else None
             if is_ai:
                 ai_idx += 1
-            players.append(Player(id=i, display_name=f"P{i+1}",
+            players.append(Player(id=i, display_name=f"座位{i+1}",
                                   underlying_role=r, is_ai=is_ai, model_name=model))
         return players
 

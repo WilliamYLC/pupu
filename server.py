@@ -100,8 +100,10 @@ class Room:
                 "name": p.display_name,
                 "alive": p.is_alive,
             }
+            # 倒牌即翻牌：出局者公开其真实身份（这是玩家投票/推理的线索，属公开信息）。
+            # 仅在「已出局」时附带，存活者绝不泄漏身份——谁是谁、有没有换人，全靠发言推断。
             if not p.is_alive:
-                entry["revealed"] = p.underlying_role.value   # 倒牌必翻牌
+                entry["revealed"] = p.underlying_role.value
             players.append(entry)
         return {
             "type": "state",
@@ -122,6 +124,9 @@ class WSHandlers(GameHandlers):
         self.agents = agents          # seat -> LLMAgentHandlers（Phase 4：按人格分建）
         self.bots = bots
         self._last_phase = None
+        self._night_alive = set()     # 进入夜晚时的存活快照（用于天亮比对"昨夜谁倒牌"）
+        self._day_alive = set()       # 进入白天时的存活快照（用于夜晚前比对"白天谁被淘汰"）
+        self.speech_log: dict[int, list] = {}   # 座位 -> 该玩家历史发言（供 AI 篡改后模仿语境）
 
     # AI「思考」延迟区间（秒，随机）：让 AI 发言像真人在分析，而非秒回
     _AI_THINK = {
@@ -132,32 +137,56 @@ class WSHandlers(GameHandlers):
         "lie": (2.0, 4.0),
         "lynch": (1.5, 3.0),
     }
-    _ROLE_CN = {"real_ai": "真AI", "latent": "潜伏者", "human": "人类"}
+    _ROLE_CN = {"real_ai": "真AI", "latent": "潜伏者", "human": "人类"}  # 仅结算/私用
 
     def _ai_think(self, phase_key: str):
         lo, hi = self._AI_THINK.get(phase_key, (1.5, 3.0))
         time.sleep(random.uniform(lo, hi))
 
+    def _announce_death(self, state, pid: int):
+        """公布一名出局玩家的真实身份（倒牌翻牌）。
+
+        关键约束：只说「谁倒了 + 真身」，绝不提死亡机制（被篡改 / 被投票 / 换座），
+        因此玩家无从得知 AI 是从几号换过来的——保留边界游戏的张力。
+        """
+        p = next((x for x in state.players if x.id == pid), None)
+        if not p:
+            return
+        role_cn = self._ROLE_CN.get(p.underlying_role.value, p.underlying_role.value)
+        # 公屏只播「谁倒牌 + 身份」，不暴露篡改机制 / 谁干的 / 换座去向
+        self.room.emit({"type": "system",
+                        "text": f"🌙 {p.display_name} 倒牌，身份：{role_cn}。"})
+        # 被淘汰者若是真人 → 仅其本人收到私密出局通知（措辞中性，不重复泄漏）
+        if pid in self.room.human_ids:
+            self.room.emit_to(pid, {"type": "night_private", "role": "victim",
+                                    "text": "💀 你在昨夜倒牌出局。"})
+
+    def _record(self, seat: int, text: str):
+        """记录某座位的发言，供 AI 篡改成功后模仿其语境。"""
+        if text:
+            self.speech_log.setdefault(seat, []).append(text)
+
     def _phase_banner(self, state):
         phase_changed = state.phase != self._last_phase
         if phase_changed:
-            # 夜晚结束 → 天亮：公屏只播「谁倒牌」（结果），绝不暴露篡改机制 / 谁干的
+            # 夜晚结束 → 天亮：揭示「昨夜（夜晚阶段）」发生的出局，并公布真身
             if self._last_phase == Phase.NIGHT and state.phase == Phase.DAY_STATEMENT:
-                prev = getattr(self, "_night_alive", set())
+                prev = self._night_alive
                 now = {p.id for p in state.players if p.is_alive}
                 for pid in sorted(prev - now):
-                    p = next((x for x in state.players if x.id == pid), None)
-                    if p:
-                        self.room.emit({"type": "system",
-                                        "text": f"🌙 天亮了：{p.display_name} 在昨夜倒牌"
-                                                f"（身份已翻牌：{self._ROLE_CN.get(p.underlying_role.value, p.underlying_role.value)}）。"})
-                        # 被篡改者若是真人 → 仅其本人收到私密出局通知
-                        if pid in self.room.human_ids:
-                            self.room.emit_to(pid, {"type": "night_private", "role": "victim",
-                                                   "text": "💀 你在昨夜被身份牌篡改，已倒牌出局。你的真实身份已翻牌。"})
-            # 进入夜晚：记录存活快照（用于天亮比对谁倒牌）
+                    self._announce_death(state, pid)
+            # 测谎台结束 → 进入夜晚 / 终局：揭示「白天（投票 + 测谎）」造成的出局，并公布真身
+            if self._last_phase == Phase.DAY_LYNCH and state.phase in (Phase.NIGHT, Phase.END):
+                prev = self._day_alive
+                now = {p.id for p in state.players if p.is_alive}
+                for pid in sorted(prev - now):
+                    self._announce_death(state, pid)
+            # 进入夜晚：记录存活快照（用于天亮比对「昨夜谁倒牌」）
             if state.phase == Phase.NIGHT:
                 self._night_alive = {p.id for p in state.players if p.is_alive}
+            # 进入白天：记录存活快照（用于夜晚前比对「白天谁被淘汰」）
+            if state.phase == Phase.DAY_STATEMENT:
+                self._day_alive = {p.id for p in state.players if p.is_alive}
             self._last_phase = state.phase
             labels = {
                 Phase.INTRO: "阶段 · 前置自我介绍",
@@ -173,10 +202,11 @@ class WSHandlers(GameHandlers):
         self.room.emit(self.room.snapshot(state))
 
     def _ctrl(self, player: Player):
-        if player.is_ai:
-            return self.agents.get(player.id, self.bots)
+        # 真人优先：被真人控制的席位（潜伏者/人类）一律走输入桥接，绝不被 AI agent 抢走
         if player.id in self.room.human_ids:
             return "human"
+        if player.is_ai:
+            return self.agents.get(player.id, self.bots)
         return self.bots
 
     # ---- 8 个接口 ----
@@ -184,10 +214,16 @@ class WSHandlers(GameHandlers):
         self._phase_banner(state)
         ctrl = self._ctrl(player)
         if ctrl == "human":
-            text = f"我是{player.display_name}，来凑个热闹。"
+            # 真人也能自己打字做自我介绍（演戏从第一句开始）
+            text = self.room.ask_human(player.id, {
+                "action": "intro",
+                "prompt": "做个自我介绍（一两句，口语、像真人，别太机械）：",
+                "timeout": 30,
+            }) or f"我是{player.display_name}，来凑个热闹。"
         else:
             text = ctrl.intro(player, state)
             self._ai_think("intro")   # AI / bot 也需"思考"，不能秒发
+        self._record(player.id, text)
         self.room.emit({"type": "speech", "seat": player.id, "name": player.display_name,
                         "text": text, "phase": "intro"})
         return text
@@ -198,8 +234,16 @@ class WSHandlers(GameHandlers):
         if ctrl == "human":
             return None  # 人类（含潜伏者）夜晚不发动篡改
         tgt = ctrl.night_tamper(player, state)
-        # 关键：篡改行动绝不进入公屏。天亮时仅由 _phase_banner 公布「谁倒牌」的中性结果，
-        # 被篡改的真人本人会在天亮时收到私密出局通知（见 _phase_banner）。
+        # 篡改行动绝不进入公屏（不暴露从几号换过来）。但篡改成功的 AI 要"接管"被换掉玩家：
+        # 把对方历史发言注入该 AI，让它在后续对话里延续其语境、模仿其口吻（边界欺骗的精髓）。
+        if tgt is not None:
+            victim = next((p for p in state.players if p.id == tgt), None)
+            if victim is not None:
+                lines = self.speech_log.get(tgt, [])
+                ctx = (f"座位{tgt + 1}（{victim.display_name}）此前发言：\n"
+                       + ("\n".join(lines) if lines else "（无记录）"))
+                player.mimic_target = tgt
+                player.inherited_context = ctx
         return tgt
 
     def day_statement(self, player, state):
@@ -214,6 +258,7 @@ class WSHandlers(GameHandlers):
         else:
             text = ctrl.day_statement(player, state)
             self._ai_think("day_statement")
+        self._record(player.id, text)
         self.room.emit({"type": "speech", "seat": player.id, "name": player.display_name,
                         "text": text, "phase": "day_statement"})
         return text
@@ -243,6 +288,7 @@ class WSHandlers(GameHandlers):
         else:
             ans = ctrl.qa_answer(player, question, state)
             self._ai_think("qa")
+        self._record(player.id, f"Q: {question} A: {ans}")
         self.room.emit({"type": "qa", "seat": player.id, "name": player.display_name,
                         "question": question, "answer": ans})
         return ans
@@ -259,6 +305,7 @@ class WSHandlers(GameHandlers):
         else:
             ans = ctrl.lie_detector_answers(player, questions, state)
             self._ai_think("lie")
+        self._record(player.id, "测谎：" + " / ".join(ans))
         self.room.emit({"type": "lie", "seat": player.id, "name": player.display_name,
                         "answers": ans})
         return ans
@@ -295,17 +342,45 @@ class WSHandlers(GameHandlers):
 
 
 # ============================================================
+# 角色分配：让真实客户端稳占「潜伏者 + 普通人类」席位，
+# AI 只落在无人控制的空席位上。这样真人一定能收到输入请求（可打字演戏），
+# 且「你扮演潜伏者」的提示为真。彻底修掉"座位0恰好是AI→完全不能输入"的 bug。
+# ============================================================
+def setup_roles(players: list, real_seats: list, personas: list):
+    by_id = {p.id: p for p in players}
+    controlled = [i for i in range(8) if i in set(real_seats)]
+    uncontrolled = [i for i in range(8) if i not in set(real_seats)]
+    # 角色包：控制席位先拿 1 潜伏 + 人类；非控制席位拿 2 AI + 剩余人类
+    ctrl_roles = [Role.LATENT] + [Role.HUMAN] * (len(controlled) - 1)
+    unc_roles = [Role.REAL_AI] * 2 + [Role.HUMAN] * (len(uncontrolled) - 2)
+    role_map = dict(zip(controlled + uncontrolled, ctrl_roles + unc_roles))
+    # 非控制席位里的 2 个 AI 分配人格（按座位顺序）
+    ai_ids = [i for i in uncontrolled if role_map[i] == Role.REAL_AI]
+    for idx, pid in enumerate(ai_ids):
+        by_id[pid].underlying_role = Role.REAL_AI
+        by_id[pid].is_ai = True
+        by_id[pid].model_name = personas[idx].display_name
+    for pid in controlled:
+        by_id[pid].underlying_role = role_map[pid]
+        by_id[pid].is_ai = False
+        by_id[pid].model_name = None
+    for pid in uncontrolled:
+        if role_map[pid] == Role.HUMAN:
+            by_id[pid].underlying_role = Role.HUMAN
+            by_id[pid].is_ai = False
+            by_id[pid].model_name = None
+    return set(controlled)
+
+
+# ============================================================
 # 游戏线程：跑引擎整局，结束后跑复盘飞轮
 # ============================================================
 def run_game_thread(room: Room, persona_clients: dict, store, personas: list):
     rng = random.Random()
     players = GameEngine.build_players(rng=rng, ai_personas=personas)
 
-    # 把真人（第一个加入者）设为潜伏者，其余人类/AI 由 bot/agent 填充
-    latent_id = next(p.id for p in players if p.underlying_role == Role.LATENT)
-    human_seats = [latent_id] + [p.id for p in players if p.underlying_role == Role.HUMAN]
     real_seats = list(room.clients.keys())
-    room.human_ids = set(real_seats[:len(human_seats)])
+    room.human_ids = setup_roles(players, real_seats, personas)
 
     # Phase 4：每个真 AI 席位配一个对应人格的 Agent → 模型同场
     agents = {}
@@ -319,11 +394,23 @@ def run_game_thread(room: Room, persona_clients: dict, store, personas: list):
     handlers = WSHandlers(room, agents, RandomHandlers(rng=rng))
     room.engine = GameEngine(players, handlers, rng=rng)
 
+    latent_seat = next(p.id for p in players if p.underlying_role == Role.LATENT)
+    your_role = "latent" if (real_seats and real_seats[0] == latent_seat) else "human"
+    if your_role == "latent":
+        note = ("你（真人）在本局是「潜伏者」——一个混在人群里的真实人类，不是 AI、也无需扮演 AI。"
+                "你的玩法是用最自然的发言做双向欺骗：让其他人类以为你就是他们的一员；"
+                "同时让那 2 个真 AI 以为你也是它们的一员。"
+                "轮到你行动时，下方输入框会弹出，直接打字即可，超时自动提交默认。"
+                "活到场上只剩你和 1 名真 AI 时，将触发 30 秒绝杀抉择（绝杀=双胜，仁慈=放它一马）。")
+    else:
+        note = ("你（真人）在本局是普通人类。你的目标是在讨论与投票中找出那 2 个真 AI 并淘汰它们。"
+                "轮到你行动时，下方输入框会弹出，直接打字即可，超时自动提交默认。")
     room.emit({"type": "game_start",
                 "your_seat": real_seats[0] if real_seats else None,
+                "your_role": your_role,
                 "human_seats": sorted(room.human_ids),
                 "ai_models": [pe.display_name for pe in personas],
-                "note": "你（真人）在本局扮演潜伏者，目标是活到只剩你和 1 名 AI 时绝杀。"})
+                "note": note})
 
     scores = room.engine.run()
 
@@ -379,13 +466,22 @@ async def ws_handler(websocket):
                                      "msg": "已加入房间。请在左侧填写昵称并点击「开始游戏」。",
                                      "disclose": "本局混有 2 名由 AI 实时生成的玩家，其发言由 AI 生成。"}))
     room.emit(room.snapshot(room.engine.state) if room.engine else {"type": "state",
-             "phase": "lobby", "round": 0, "players": [{"id": s, "name": f"座位{s}", "alive": True} for s in room.clients]})
+             "phase": "lobby", "round": 0, "players": [{"id": s, "name": f"座位{s+1}", "alive": True} for s in room.clients]})
 
     try:
         async for raw in websocket:
             msg = json.loads(raw)
             t = msg.get("type")
-            if t == "start" and not room.started:
+            if t == "start":
+                # 重开支持：若房间已在进行中（如「再来一局」刷新后），丢弃旧房间建新的，
+                # 避免 started 卡死导致新局无法开始 / 真人收不到输入。
+                if room.started:
+                    new_room = Room()
+                    new_room.loop = asyncio.get_event_loop()
+                    new_room.clients[seat] = websocket
+                    with rooms_lock:
+                        rooms["main"] = new_room
+                    room = new_room
                 room.started = True
                 # Phase 4：随机抽 2 个不同人格组成"模型比赛"
                 personas = pick_two(rng=random.Random())

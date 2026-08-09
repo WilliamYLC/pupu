@@ -100,8 +100,8 @@
     <span class="tag">进入「人机迷局」</span>
     <h1>欢迎来到人类与 AI 的同场推理</h1>
     <p>本游戏是一局 <b>8 人社交推理</b>：房间内混有 <b>2 名由 AI 实时生成</b> 的玩家，
-       它们的发言由大模型生成，会尽力伪装成人类；还有 1 名由真人扮演的「潜伏者」。
-       你的任务是在讨论与投票中找出谁不是人。</p>
+       它们的发言由大模型生成，会尽力伪装成人类；还有 1 名真实人类混在其中——
+       他要用最自然的发言，让其他人以为他是同类，也让 AI 误以为它是 AI。</p>
     <p>根据相关规定，AI 生成内容已在进入房间前向你披露。游戏过程中界面保持纯净，
        不会出现任何场外提示。</p>
     <div class="agree">
@@ -117,8 +117,7 @@
   <div id="side">
     <div class="brand">人机迷局<small>AI 狼人杀 · 实时原型</small></div>
     <div class="box">
-      <h3>你的昵称</h3>
-      <input type="text" id="nameInput" placeholder="输入昵称" maxlength="12" />
+      <h3>开始游戏</h3>
       <button class="act" id="startBtn">开始游戏</button>
       <div id="seatHint" style="font-size:12px;color:var(--sub);margin-top:8px"></div>
     </div>
@@ -127,10 +126,10 @@
       <div id="seats"></div>
     </div>
     <div class="box">
-      <h3>说明</h3>
+      <h3>你的身份</h3>
       <p style="font-size:12px;color:var(--sub);line-height:1.6;margin:0">
-         你是本局<b>潜伏者</b>（真人扮 AI）。其余 2 名 AI 与 5 名人类由模型/机器人填充。
-         活到场上只剩你和 1 名真 AI 时，将触发 30 秒绝杀抉择。
+         进入游戏后，你的身份与玩法会在左侧与开场提示中私下告知（仅你可见）。
+         其余席位由模型与机器人填充，你只能从发言与投票中推断谁是谁。
       </p>
     </div>
   </div>
@@ -161,7 +160,6 @@
 const wsProto = location.protocol === "https:" ? "wss" : "ws";
 const ws = new WebSocket(`${wsProto}://${location.hostname}:8001`);
 let mySeat = null;
-let myName = "玩家";
 let started = false;
 
 const $ = id => document.getElementById(id);
@@ -183,7 +181,7 @@ ws.onmessage = (e) => {
   switch(m.type){
     case "welcome":
       mySeat = m.seat;
-      $("seatHint").textContent = `你已落座：座位 ${mySeat}（${m.disclose}）`;
+      $("seatHint").textContent = `你已落座：座位 ${mySeat+1}（${m.disclose}）`;
       break;
     case "state": renderState(m); break;
     case "phase": phaseMsg(m.label); break;
@@ -233,7 +231,7 @@ ws.onmessage = (e) => {
 
 function nameOf(id){
   const el = document.querySelector(`#seats .seat[data-id='${id}'] .nm`);
-  return el ? el.textContent : ("P"+id);
+  return el ? el.textContent : ("座位"+(id+1));
 }
 function esc(s){ return (s==null?"":String(s)).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }
 
@@ -244,9 +242,14 @@ function renderState(s){
   (s.players||[]).forEach(p=>{
     const d = document.createElement("div");
     d.className="seat"; d.dataset.id=p.id;
-    let right = p.alive ? "" : `<span class="dead">出局·翻牌:${roleCN(p.revealed)}</span>`;
+    // 纯座位身份：只显示「座位X」+ 存活/出局/你。
+    // 出局者公开翻牌身份（p.revealed 由服务端在倒牌时下发，属公开信息）；存活者绝不露身份。
+    let right = "";
+    if(!p.alive){
+      right = `<span class="dead">出局·翻牌:${roleCN(p.revealed)}</span>`;
+    }
     if(p.id===mySeat) right = `<span class="you">你</span>` + right;
-    d.innerHTML = `<span class="nm">座位${p.id}${p.name&&p.name!=="座位"+p.id?" · "+esc(p.name):""}</span>` + right;
+    d.innerHTML = `<span class="nm">${esc(p.name)}</span>` + right;
     box.appendChild(d);
   });
 }
@@ -261,7 +264,8 @@ function roleCN(r){ return {real_ai:"真AI",latent:"潜伏者",human:"人类"}[r
 let timerInt = null;
 function showAction(req){
   const a = $("action"); a.innerHTML = "";
-  const p = document.createElement("div"); p.className="prompt"; p.textContent = req.prompt||"轮到你了";
+  const p = document.createElement("div"); p.className="prompt";
+  p.textContent = `（你的回合 · 座位${mySeat+1}）` + (req.prompt||"轮到你了");
   a.appendChild(p);
   const row = document.createElement("div"); row.className="row";
 
@@ -381,10 +385,9 @@ $("enterBtn").onclick = ()=>{
   $("app").classList.remove("hidden");
 };
 $("startBtn").onclick = ()=>{
-  myName = ($("nameInput").value || "玩家").trim();
   if(started) return;
   started = true;
-  ws.send(JSON.stringify({type:"start", name:myName}));
+  ws.send(JSON.stringify({type:"start"}));
   $("startBtn").disabled = true;
   $("startBtn").textContent = "游戏中…";
   sysMsg("已发送开始指令，正在生成房间与 AI 玩家…");
